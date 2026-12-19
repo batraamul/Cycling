@@ -10,13 +10,19 @@
 |---|---|---|
 | `core/AccelerometerStepDetectorTest` | 5 | Fallback detector counts synthetic walking within 5 %, ignores a still phone and isolated bumps |
 | `core/StepCounterMathTest` | 6 | Baseline logic: no double counting on replay, reboot detection, glitch rejection |
-| `core/DistanceAccumulatorTest` | 6 | 1 km ride measured within 1.5 %; parked bike accumulates < 10 m; jumps/poor fixes rejected; pause gaps not bridged |
+| `core/DistanceAccumulatorTest` | 6 | 1 km ride measured within 1.5 %; parked bike accumulates < 10 m and is "not moving" (auto-pause); jumps/poor fixes rejected; pause gaps not bridged |
+| `core/RouteMathTest` | 9 | Polyline codec matches Google's reference example; navigator announces waypoints/arrival, confirms off-route after 3 fixes, follows out-and-back routes in order; km splits skip stops; streaks and badges |
 | `core/CalibrationTest` | 11 | `N × d / 1000`, median of repeats, course mode, GPS quality rules, factor combination, calories |
 | `core/TrackingStateMachineTest` | 11 | Walking and sessions are mutually exclusive; ride pause does not resume walking; step-pause rules; sensors per activity type |
-| `integration/TrackingEngineIntegrationTest` | 25 | Real Room database + fake sensors: the mode controller end to end (see below) |
-| `integration/DatabaseMigrationTest` | 3 | v1→v2, v2→v3 (rides become CYCLING, an in-progress ride survives), and v1→v3 in one go |
-| `integration/BackupRestoreTest` | 7 | Backup → restore onto an empty phone; idempotent; merge keeps the higher steps; damaged file changes nothing; foreign/newer files refused |
-| `ui/ScreenshotTest` | 1 (opt-in) | Renders the Today screen in all 10 themes to PNG: `./gradlew testDebugUnitTest -Pscreenshots --tests '*ScreenshotTest*'` |
+| `integration/TrackingEngineIntegrationTest` | 27 | Real Room database + fake sensors: the mode controller end to end (see below) |
+| `integration/DatabaseMigrationTest` | 4 | v1→v2, v2→v3 (rides become CYCLING, an in-progress ride survives), v3→v4 (planned routes table, sessions untouched), and v1→v4 in one go |
+| `integration/BackupRestoreTest` | 7 | Backup → restore onto an empty phone (now including planned routes); idempotent; merge keeps the higher steps; damaged file changes nothing; foreign/newer files refused |
+| `integration/RoutingTest` | 3 | A real OSRM response (recorded, no network in tests) decodes onto the roads with the right length; server errors and offline fall back to straight lines |
+| `ui/ScreenshotTest` | 3 (opt-in) | Renders Today in all 10 themes, Analysis day/week/month, activity detail, routes, planner and a guided ride: `./gradlew testDebugUnitTest -Pscreenshots --tests '*ScreenshotTest*'` |
+
+The auto-pause tests (`stoppingAutoPausesTheTimerAndMovingOffRestartsIt`, `manualPauseClearsAutoPauseState`) ride
+2 min, stand at a "traffic light" for 3 min with GPS wobble, ride 1 min: moving time ≈ 3 min, total time ≥ 6 min.
+Mutation check: forcing `movingNow = true` makes the first one fail.
 
 Integration tests map to the acceptance workflow:
 
@@ -77,6 +83,17 @@ pick the Drive file → preview counts match → Restore → history appears; re
 (f) Running outdoors: distance vs a known route; daily step total includes the run's steps exactly once;
 (g) Exercise 10 min: no steps added; (h) try the Army and Air Force themes outdoors in sunlight.
 
+**v1.3.0 extra checks:** (a) install over v1.2.0 → history, backup settings and theme kept;
+(b) **Auto-pause:** start Cycling, ride, then stop for 1 minute → within ~5 s the screen shows *Auto-paused* and the
+moving time stops; ride on → it restarts; after finishing, details show *Moving time* < *Total time incl. stops*;
+(c) **Maps:** ride detail shows the route on the satellite map; *Street* switches to OpenStreetMap; with mobile data
+off the track is still drawn; (d) **Plan a route:** Routes › Plan a new route → tap 3–4 points → route follows roads,
+distance shown → Save; turn on airplane mode and plan again → straight lines with a warning; (e) **Ride it:** Ride ›
+Cycling → planned blue line, orange track, "Waypoint 1 in … km"; phone buzzes/speaks 200 m before and at each
+waypoint; leave the route by > 50 m → "off route" alert; return → "back on route"; at the end → "arrived";
+(f) with the screen off during (e), alerts still come; (g) Analysis → Day / Week / Month views, tap a day's session
+to open it; (h) Drive backup → the file now contains `plannedRoutes`.
+
 Also check: **Settings › Sensors on this phone** — record whether a *Step counter* is listed. If it says
 "not present", select *Automatic* anyway (the app falls back to the accelerometer) and repeat steps 6–7 carefully.
 You can force the fallback with *Accelerometer only* to compare both methods on the same walk.
@@ -93,6 +110,8 @@ Run each scenario from a full charge, same brightness, mobile data as usual. Use
 | C. Cycling ride, screen off, phone in pocket | 1 h | GPS-dominated; similar to other GPS trackers | Battery drop % |
 | D. Cycling ride, screen on (Ride screen) | 30 min | Higher than C (display) | Battery drop % |
 | E. Idle overnight in walking mode | 8 h | Near zero app usage | App % |
+| F. Guided ride, screen off (v1.3.0) | 1 h | Same as C (guidance adds no extra GPS; maps load only when on screen) | Battery drop % |
+| G. Guided ride, ride screen with satellite map on | 30 min | Higher than D (map tiles + display) | Battery drop % |
 
 Developer view (USB debugging): `adb shell dumpsys batterystats --charged com.batraamul.cycling`
 and `adb shell dumpsys power | grep -i wake_lock` (no wake lock expected with the hardware counter).

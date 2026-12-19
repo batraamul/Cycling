@@ -147,7 +147,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
                     StatTile("Running", Fmt.km(runM), "km", Modifier.weight(1f), accent = MaterialTheme.colorScheme.tertiary)
                     StatTile("Calories (est.)", Fmt.kcal(kcal), "kcal", Modifier.weight(1f), accent = MaterialTheme.colorScheme.tertiary)
                 }
-                val activeMs = (today?.cycleElapsedMs ?: 0) + (today?.runElapsedMs ?: 0) + (today?.exerciseMs ?: 0)
+                val activeMs = (today?.cycleMovingMs ?: 0) + (today?.runElapsedMs ?: 0) + (today?.exerciseMs ?: 0)
                 if (activeMs > 0 || (today?.activities ?: 0) > 0) {
                     Spacer(Modifier.height(8.dp))
                     StatTile("Activity time · ${today?.activities ?: 0} sessions", Fmt.durationShort(activeMs), "", Modifier.fillMaxWidth(),
@@ -160,6 +160,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
                 }
             }
         }
+        item { WeekGlance(vm, s.dailyStepGoal.toLong(), totalSteps, onOpen = { nav.navigate(Routes.ANALYTICS) { launchSingleTop = true } }) }
         item {
             Column(Modifier.padding(horizontal = 16.dp).offset(y = (-24).dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 IssueBanners(live.issues, mode.mode, live.engineRunning, onFixPermissions = { ctx.openAppSettings() },
@@ -290,5 +291,34 @@ private fun IssueBanners(issues: Set<TrackingIssue>, mode: TrackingMode, engineR
     }
     if (mode != TrackingMode.IDLE && (!engineRunning || !TrackingService.running)) {
         Banner("Background tracking is not running right now.") { TextButton(onClick = onRestart) { Text("Restart") } }
+    }
+}
+
+/** Motivating mini-card on Today: streak flame + this week's steps against the goal. */
+@Composable
+private fun WeekGlance(vm: AppViewModel, goal: Long, todayLive: Long, onOpen: () -> Unit) {
+    val today = LocalDate.now()
+    val monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    val week by remember(monday) { vm.repo.period(monday, monday.plusDays(6)) }.collectAsStateWithLifecycle(null)
+    val year by remember(today) { vm.repo.period(today.minusDays(364), today) }.collectAsStateWithLifecycle(null)
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val w = week ?: return
+    val steps = w.days.map { if (it.date == today) maxOf(it.steps, todayLive).toDouble() else it.steps.toDouble() }
+    val streak = year?.let { y -> com.batraamul.cycling.core.Achievements.streak(y.days.map { if (it.date == today) maxOf(it.steps, todayLive) else it.steps }, goal) }
+    AppCard(Modifier.padding(horizontal = 16.dp).offset(y = (-30).dp).clickable(onClick = onOpen)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🔥", fontSize = 26.sp)
+            Spacer(Modifier.padding(4.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if ((streak?.current ?: 0) > 0) "${streak!!.current}-day streak" else "Start a streak today",
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("This week: ${Fmt.steps(steps.sum().toLong())} steps · ${steps.count { it >= goal }} goal days",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("Analysis ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+        com.batraamul.cycling.ui.components.GoalBarChart(steps, w.days.map { it.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, locale) },
+            goal = goal.toDouble(), highlight = w.days.indexOfFirst { it.date == today }, height = 120.dp,
+            valueText = { if (it >= 1000) String.format(java.util.Locale.US, "%.1fk", it / 1000) else it.toLong().toString() }, description = "Steps this week")
     }
 }

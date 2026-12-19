@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,8 @@ import com.batraamul.cycling.ui.screens.HomeScreen
 import com.batraamul.cycling.ui.screens.OnboardingScreen
 import com.batraamul.cycling.ui.screens.RideDetailScreen
 import com.batraamul.cycling.ui.screens.RideScreen
+import com.batraamul.cycling.ui.screens.RoutePlannerScreen
+import com.batraamul.cycling.ui.screens.RoutesScreen
 import com.batraamul.cycling.ui.screens.SettingsScreen
 import com.batraamul.cycling.ui.screens.StepCalibrationScreen
 import com.batraamul.cycling.ui.theme.CyclingTheme
@@ -61,6 +64,9 @@ object Routes {
     const val CAL_GPS = "calibration/gps"
     const val CAL_GPS_RESULT = "calibration/gps/result/{rideId}"
     const val RIDE_DETAIL = "ride/{rideId}"
+    const val ROUTES = "routes"
+    const val PLAN = "routes/plan?id={id}"
+    fun plan(id: Long?) = if (id == null) "routes/plan" else "routes/plan?id=$id"
     fun calGpsResult(id: Long) = "calibration/gps/result/$id"
     fun rideDetail(id: Long) = "ride/$id"
 }
@@ -69,6 +75,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.HOME, "Today", Icons.Filled.Home),
     Tab(Routes.ANALYTICS, "Analysis", Icons.Filled.DateRange),
+    Tab(Routes.ROUTES, "Routes", Icons.Filled.Place),
     Tab(Routes.HISTORY, "Activities", Icons.Filled.List),
     Tab(Routes.SETTINGS, "Settings", Icons.Filled.Settings),
 )
@@ -120,9 +127,15 @@ fun CyclingAppUi(vm: AppViewModel = viewModel()) {
                     OnboardingScreen(vm) { nav.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } } }
                 }
                 composable(Routes.HOME) { HomeScreen(vm, nav) }
-                composable(Routes.ANALYTICS) { AnalyticsScreen(vm) }
+                composable(Routes.ANALYTICS) { AnalyticsScreen(vm, onOpenActivity = { nav.navigate(Routes.rideDetail(it)) }) }
                 composable(Routes.HISTORY) { HistoryScreen(vm) { nav.navigate(Routes.rideDetail(it)) } }
                 composable(Routes.SETTINGS) { SettingsScreen(vm, nav) }
+                composable(Routes.ROUTES) {
+                    RoutesScreen(vm, onPlan = { nav.navigate(Routes.plan(it)) }, onRideStarted = { nav.navigate(Routes.RIDE) })
+                }
+                composable(Routes.PLAN, arguments = listOf(navArgument("id") { type = NavType.LongType; defaultValue = -1L })) {
+                    RoutePlannerScreen(vm, it.arguments?.getLong("id")?.takeIf { id -> id > 0 }) { nav.popBackStack() }
+                }
                 composable(Routes.RIDE) { RideScreen(vm, nav) }
                 composable(Routes.CALIBRATION) { CalibrationCentreScreen(vm, nav) }
                 composable(Routes.CAL_STEP) { StepCalibrationScreen(vm) { nav.popBackStack() } }

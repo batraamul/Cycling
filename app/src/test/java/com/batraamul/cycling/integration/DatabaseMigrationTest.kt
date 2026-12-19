@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 
 /**
  * Proves that databases created by older app versions upgrade with all existing data intact:
- * v1.0.0 (schema 1) → v1.1.0 (schema 2) → v1.2.0 (schema 3). Room checks each migrated schema
+ * v1.0.0 (schema 1) → v1.1.0 (schema 2) → v1.2.0 (schema 3) → v1.3.0 (schema 4). Room checks each migrated schema
  * against the exported app/schemas/N.json, so a mismatch fails the test.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -70,7 +70,23 @@ class DatabaseMigrationTest {
             execSQL("INSERT INTO daily_activity (day, steps, walkDistanceM, updatedAtMs) VALUES ('2026-10-01', 4000, 2800.0, 1)")
             close()
         }
-        val db = helper.runMigrationsAndValidate("migration-test-chain", 3, true, AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+        val db = helper.runMigrationsAndValidate("migration-test-chain", 4, true,
+            AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
         db.query("SELECT steps FROM daily_activity").use { c -> assertTrue(c.moveToFirst()); assertEquals(4000L, c.getLong(0)) }
+    }
+
+    @Test
+    fun migrate3To4AddsPlannedRoutesAndKeepsSessions() {
+        helper.createDatabase("migration-test-4", 3).apply {
+            execSQL("INSERT INTO ride (id, day, startTimeMs, endTimeMs, status, isCalibration, rawDistanceM, factor, elapsedMs, activeSinceMs, movingMs, topSpeedMps, meanAccuracyM, fixCount, lastFixMs, segment, kcal, activityType, steps) " +
+                "VALUES (7, '2026-10-29', 100, 200, 'COMPLETED', 0, 4941.7, 1.0, 1260000, NULL, 1100000, 7.5, 4.0, 1016, 200, 0, 100.3, 'CYCLING', 0)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("migration-test-4", 4, true, AppDatabase.MIGRATION_3_4)
+        db.query("SELECT rawDistanceM, movingMs FROM ride WHERE id = 7").use { c ->
+            assertTrue(c.moveToFirst()); assertEquals(4941.7, c.getDouble(0), 1e-9); assertEquals(1100000L, c.getLong(1))
+        }
+        db.execSQL("INSERT INTO planned_route (name, createdAtMs, updatedAtMs, profile, waypoints, geometry, distanceM) VALUES ('Loop', 1, 1, 'bike', 'abc', 'abc', 1.0)")
+        db.query("SELECT COUNT(*) FROM planned_route").use { c -> assertTrue(c.moveToFirst()); assertEquals(1L, c.getLong(0)) }
     }
 }

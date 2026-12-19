@@ -81,6 +81,28 @@ backup file** → choose `Cycling-backup.json` in Drive → check the summary �
 on the phone is deleted and restoring twice changes nothing. Then set up the backup file again (Android forgets
 the file permission after a reset).
 
+### Analysis (v1.3.0)
+Day / Week / Month views with activity rings (steps, active minutes, distance against daily goals), comparison with
+the previous period, a 24-hour timeline of the day's sessions, steps-per-day bars with the goal line, stacked
+walking/cycling/running distance, a month **step calendar** (heat-map, gold ring = goal reached), a 7-day trend
+line, a 🔥 goal streak, personal bests and milestone badges. Each activity's detail page has a **speed-coloured
+route on the map**, a speed-along-the-ride chart and kilometre splits.
+
+### Maps, route planning and guidance (v1.3.0)
+- **Satellite map** (Esri World Imagery with road and place names) or **Street map** (OpenStreetMap) — switch at the
+  top right of any map. No account or API key.
+- **Routes tab › Plan a new route:** tap the map to drop waypoints; the route follows bicycle roads or foot paths
+  (OSRM routing on routing.openstreetmap.de), or straight lines. *Loop* returns to the start; *Save* names it.
+- **Ride** a saved route as cycling, running or jogging: the ride screen shows the blue planned line, your orange
+  track and position, distance to the next waypoint and to the finish. It buzzes and speaks (offline text-to-speech)
+  200 m before a waypoint, at each waypoint, when you leave the route (> 50 m for 3 fixes) and on arrival.
+
+### Auto-pause (v1.3.0)
+For GPS activities the main timer is **moving time**: when you stop (traffic light, break), the timer freezes
+within about 5 seconds and the screen and notification show *Auto-paused*; it restarts by itself when you ride
+off. Total time including stops is still recorded and shown in the activity details. Average speed, calories and
+analysis use moving time.
+
 ### Pause step counting (motorbike, car, bus)
 Engine vibration and road bumps can be miscounted as steps. On the Today screen tap **Pause step counting** and
 choose 30 min, 1 h, 2 h or *until I resume* — or use **Pause steps 1 h** in the notification. Timed pauses resume
@@ -118,10 +140,11 @@ Signed release (needs your keystore — see [docs/SIGNING.md](docs/SIGNING.md)):
 ### Project layout
 ```
 app/src/main/java/com/batraamul/cycling/
-  core/       pure Kotlin logic (step detector, GPS filter, state machine, calibration maths) — unit-tested
+  core/       pure Kotlin logic (step detector, GPS filter, state machine, calibration maths,
+              route maths: polyline codec, route navigator, splits, streaks/badges) — unit-tested
   data/       Room database: entities, DAOs, repository
   tracking/   TrackingEngine (mode controller), foreground service, sensors, boot receiver
-  ui/         Compose screens, 8 themes, shared components
+  ui/         Compose screens, 10 themes, shared components, charts (components/Charts.kt), maps (map/OsmMap.kt)
 app/src/test/ unit tests (core/) and Robolectric integration tests (integration/)
 docs/         architecture, testing plan, signing, release notes
 ```
@@ -129,11 +152,20 @@ See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how it all works and **
 for the on-phone acceptance test and battery test plan.
 
 ## Privacy
-No accounts, no network access, no analytics. The app does not request the INTERNET permission
-(WorkManager adds ACCESS_NETWORK_STATE, which can only check whether a connection exists).
-Data is excluded from Android's automatic cloud backup; your own JSON backup goes only to the file you choose.
+No accounts and no analytics. Since v1.3.0 the app has the INTERNET permission, used for two things only:
+downloading map pictures while a map is on screen (from Esri and OpenStreetMap — they see which map area is
+viewed, as any map website would) and sending the **waypoints you tap** to the routing server when planning a route.
+Your recorded activities, steps and location history are never uploaded. Data is excluded from Android's automatic
+cloud backup; your own JSON backup goes only to the file you choose.
+
+Map data © OpenStreetMap contributors (ODbL). Satellite imagery © Esri, Maxar, Earthstar Geographics.
+Routing: OSRM on FOSSGIS servers (routing.openstreetmap.de), fair-use policy.
 
 ## Screenshots (rendered by the opt-in screenshot test)
 | Army | Air Force | Midnight Neon |
 |---|---|---|
 | ![Army](docs/screenshots/army.jpg) | ![Air Force](docs/screenshots/air-force.jpg) | ![Midnight Neon](docs/screenshots/midnight-neon.jpg) |
+
+| Week analysis | Month analysis | Activity detail | Guided ride | Route planner |
+|---|---|---|---|---|
+| ![](docs/screenshots/analysis-week.jpg) | ![](docs/screenshots/analysis-month.jpg) | ![](docs/screenshots/ride-detail.jpg) | ![](docs/screenshots/ride-guided.jpg) | ![](docs/screenshots/route-planner.jpg) |

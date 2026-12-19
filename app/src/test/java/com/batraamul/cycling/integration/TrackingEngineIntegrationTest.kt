@@ -510,4 +510,45 @@ class TrackingEngineIntegrationTest {
         assertTrue(engine.startSession(ActivityType.CYCLING) is CommandResult.Failed)
         assertTrue(engine.pauseSteps(PAUSED_INDEFINITELY) is CommandResult.Failed)
     }
+
+    /** Stands still at [northM] for [seconds] seconds: ±3 m GPS wobble, Doppler speed ≈ 0. */
+    private suspend fun standStill(e: TrackingEngine, seconds: Int, northM: Double) {
+        for (i in 0 until seconds) {
+            clock.now += 1000
+            val wobble = if (i % 2 == 0) 3.0 else -3.0
+            e.injectFix(GpsFix(clock.now, 28.6 + (northM + wobble) / mPerDegLat, 77.2, 5f, 0.1f))
+        }
+    }
+
+    @Test
+    fun stoppingAutoPausesTheTimerAndMovingOffRestartsIt() = runBlocking {
+        engine.restore(true)
+        engine.startCycling(false)
+        ride(engine, 120)                                                    // 2 min riding
+        val l1 = engine.status.value.ride!!
+        assertFalse("riding: not auto-paused", l1.autoPausedAt(clock.now))
+        standStill(engine, 180, northM = 605.0)                              // 3 min at a traffic light
+        val l2 = engine.status.value.ride!!
+        assertTrue("stopped: auto-paused", l2.autoPausedAt(clock.now))
+        val frozen = l2.movingAt(clock.now)
+        assertEquals("timer does not grow while stopped", frozen, l2.movingAt(clock.now + 60_000))
+        assertTrue("moving time excludes the stop: $frozen", frozen in 115_000L..125_000L)
+        ride(engine, 60, startNorthM = 610.0)                                // ride off again
+        val l3 = engine.status.value.ride!!
+        assertFalse(l3.autoPausedAt(clock.now))
+        val fin = engine.finishRide() as CommandResult.Ok
+        val r = db.tracking().ride(fin.rideId!!)!!
+        assertTrue("moving ≈ 3 min, got ${r.movingMs}", r.movingMs in 175_000L..186_000L)
+        assertTrue("total clock time still includes the stop: ${r.elapsedMs}", r.elapsedMs >= 360_000L)
+    }
+
+    @Test
+    fun manualPauseClearsAutoPauseState() = runBlocking {
+        engine.restore(true)
+        engine.startCycling(false)
+        ride(engine, 30)
+        engine.pauseRide()
+        val l = engine.status.value.ride!!
+        assertEquals("paused: moving time stops exactly", l.movingMs, l.movingAt(clock.now + 600_000))
+    }
 }

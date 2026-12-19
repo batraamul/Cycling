@@ -26,8 +26,8 @@ val releaseStoreFile = secret("CYCLING_KEYSTORE_PATH", "storeFile")
 val hasReleaseSigning = releaseStoreFile != null && file(releaseStoreFile).exists()
 
 // Version: bump versionCode for every release you install over an older one.
-val appVersionCode = 3
-val appVersionName = "1.2.0"
+val appVersionCode = 4
+val appVersionName = "1.3.0"
 
 android {
     namespace = "com.batraamul.cycling"
@@ -127,6 +127,7 @@ dependencies {
 
     implementation(libs.coroutines.android)
     implementation(libs.work.runtime)       // daily automatic backup
+    implementation(libs.osmdroid)           // maps: OpenStreetMap streets + Esri satellite tiles, no API key
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

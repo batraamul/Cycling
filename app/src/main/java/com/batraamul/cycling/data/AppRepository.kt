@@ -38,7 +38,14 @@ data class DaySummary(
     val exerciseSessions: Int = 0,
     val walkKcal: Double = 0.0,
     val sessionKcal: Double = 0.0,
+    /** Cycling time while actually moving (auto-paused stops excluded). */
+    val cycleMovingMs: Long = 0,
 ) {
+    /**
+     * Active minutes: session time (cycling counts moving time only) plus walking time estimated at
+     * 100 steps per minute (a typical walking cadence).
+     */
+    val activeMinutes: Double get() = walkSteps / 100.0 + (cycleMovingMs + runElapsedMs + exerciseMs) / 60_000.0
     /** All steps of the day: walking + steps taken in running/jogging/treadmill sessions (never overlapping). */
     val steps get() = walkSteps + runSteps
     val totalActiveDistanceM get() = walkDistanceM + cycleDistanceM + runDistanceM
@@ -58,12 +65,18 @@ data class PeriodSummary(val days: List<DaySummary>) {
     val exerciseMs = days.sumOf { it.exerciseMs }
     val exerciseSessions = days.sumOf { it.exerciseSessions }
     val kcal = days.sumOf { it.totalKcal }
+    val cycleMovingMs = days.sumOf { it.cycleMovingMs }
+    val activeMinutes = days.sumOf { it.activeMinutes }
+    val totalDistanceM = days.sumOf { it.totalActiveDistanceM }
 }
 
 data class AllTime(
     val steps: Long, val walkDistanceM: Double, val cycleDistanceM: Double, val rides: Int, val cycleElapsedMs: Long,
     val runDistanceM: Double = 0.0, val runSessions: Int = 0, val exerciseMs: Long = 0, val exerciseSessions: Int = 0,
 )
+
+/** Personal bests shown in Analysis. */
+data class Records(val longestRide: Ride?, val fastestRide: Ride?, val longestRun: Ride?, val bestWalkDay: DailyActivity?)
 
 data class GpsCalibrationStatus(
     val factor: Double,
@@ -105,6 +118,7 @@ class AppRepository(private val db: AppDatabase, private val clock: Clock, priva
                 DaySummary(date, dw?.steps ?: 0, dw?.walkDistanceM ?: 0.0,
                     cycleDistanceM = cyc.sumOf { it.distanceM }, cycleRawDistanceM = cyc.sumOf { it.rawDistanceM },
                     cycleElapsedMs = cyc.sumOf { it.elapsedMs }, rides = cyc.sumOf { it.rides },
+                    cycleMovingMs = cyc.sumOf { if (it.movingMs > 0) it.movingMs else it.elapsedMs },
                     runDistanceM = run.sumOf { it.distanceM }, runSteps = run.sumOf { it.steps }, runElapsedMs = run.sumOf { it.elapsedMs },
                     runSessions = run.sumOf { it.rides }, exerciseMs = ex.sumOf { it.elapsedMs }, exerciseSessions = ex.sumOf { it.rides },
                     walkKcal = Calories.walkingKcal(s.weightKg, dw?.walkDistanceM ?: 0.0),
@@ -122,6 +136,22 @@ class AppRepository(private val db: AppDatabase, private val clock: Clock, priva
             cyc.sumOf { it.rides }, cyc.sumOf { it.elapsedMs ?: 0 },
             run.sumOf { it.distanceM ?: 0.0 }, run.sumOf { it.rides }, ex.sumOf { it.elapsedMs ?: 0 }, ex.sumOf { it.rides })
     }
+
+    fun ridesBetween(from: LocalDate, to: LocalDate): Flow<List<Ride>> = tracking.ridesBetweenFlow(from.key(), to.key())
+
+    val records: Flow<Records> = combine(
+        tracking.longestFlow(listOf(ActivityType.CYCLING.name)),
+        tracking.fastestFlow(listOf(ActivityType.CYCLING.name)),
+        tracking.longestFlow(ActivityType.entries.filter { it.isRunLike }.map { it.name }),
+        tracking.bestDayFlow(),
+    ) { a, b, c, d -> Records(a, b, c, d) }
+
+    // ---------------- planned routes ----------------
+
+    val plannedRoutes: Flow<List<PlannedRoute>> = db.routes().allFlow()
+    suspend fun plannedRoute(id: Long) = db.routes().get(id)
+    suspend fun saveRoute(r: PlannedRoute): Long = if (r.id == 0L) db.routes().insert(r) else { db.routes().update(r); r.id }
+    suspend fun deleteRoute(id: Long) = db.routes().delete(id)
 
     val completedRideCount: Flow<Int> = tracking.completedCountFlow()
     suspend fun ridesPage(offset: Int, limit: Int = 30) = tracking.ridesPage(limit, offset)

@@ -1,6 +1,17 @@
 package com.batraamul.cycling.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.draw.clip
+import com.batraamul.cycling.core.LatLon
+import com.batraamul.cycling.tracking.GuidanceStatus
+import com.batraamul.cycling.ui.map.MapLine
+import com.batraamul.cycling.ui.map.MapMarker
+import com.batraamul.cycling.ui.map.OsmMap
+import com.batraamul.cycling.ui.map.recordedLines
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,7 +56,6 @@ import com.batraamul.cycling.ui.components.ActionButton
 import com.batraamul.cycling.ui.components.AppCard
 import com.batraamul.cycling.ui.components.OutlineActionButton
 import com.batraamul.cycling.ui.components.Banner
-import com.batraamul.cycling.ui.components.RouteCanvas
 import com.batraamul.cycling.ui.components.StatTile
 import com.batraamul.cycling.ui.theme.NumberStyle
 import kotlinx.coroutines.delay
@@ -75,6 +85,8 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val weightKg = settings?.weightKg ?: 70.0
     val stepInfo = (settings?.walkStepM ?: 0.7) to (settings?.runStepM != null)
+    val guideState by vm.guidance.collectAsStateWithLifecycle()
+    val guide = guideState
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -93,6 +105,11 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
         Text(if (ride.isCalibration) "GPS calibration ride" else "${t.icon}  ${t.label}", style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         Text(title, style = MaterialTheme.typography.titleLarge)
+        val autoPaused = mode.recordsGps && ride.autoPausedAt(now)
+        if (autoPaused) {
+            Banner("⏸ Auto-paused — you've stopped, so the timer is on hold. It restarts by itself when you move off. " +
+                "(Total time including stops is still shown below.)", warning = false)
+        }
 
         if (ride.isCalibration) {
             Banner("Ride your measured 1.000 km course at a normal pace. Press “Stop calibration” exactly at the finish point. " +
@@ -129,7 +146,8 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("Time", Fmt.duration(elapsed), "", Modifier.weight(1f))
+                    if (t.usesGps) StatTile(if (autoPaused) "Moving time ⏸" else "Moving time", Fmt.duration(ride.movingAt(now)), "", Modifier.weight(1f))
+                    else StatTile("Time", Fmt.duration(elapsed), "", Modifier.weight(1f))
                     if (t.usesGps) {
                         if (t == ActivityType.CYCLING) StatTile("Speed", Fmt.speedKmh(if (mode.recordsGps) ride.speedMps else null), "km/h", Modifier.weight(1f), accent = MaterialTheme.colorScheme.secondary)
                         else StatTile("Pace", Fmt.pace(if (mode.recordsGps) ride.speedMps else null), "/km", Modifier.weight(1f), accent = MaterialTheme.colorScheme.secondary)
@@ -148,13 +166,17 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
                 if (t.usesGps) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val avg = if (ride.movingMs > 0) ride.correctedDistanceM / (ride.movingMs / 1000.0) else null
+                        val mv = ride.movingAt(now)
+                        val avg = if (mv > 0) ride.correctedDistanceM / (mv / 1000.0) else null
                         if (t == ActivityType.CYCLING) StatTile("Avg (moving)", Fmt.speedKmh(avg), "km/h", Modifier.weight(1f), accent = MaterialTheme.colorScheme.tertiary)
                         else StatTile("Avg pace", Fmt.pace(avg), "/km", Modifier.weight(1f), accent = MaterialTheme.colorScheme.tertiary)
                         val acc = ride.accuracyM
                         val accColor = when { acc == null -> Color.Gray; acc <= 10 -> Color(0xFF2E9E5B); acc <= 20 -> Color(0xFFE0A100); else -> Color(0xFFD9534F) }
                         StatTile("GPS accuracy", if (acc == null || !mode.recordsGps) "–" else "±${acc.toInt()}", "m", Modifier.weight(1f), accent = accColor)
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Total time incl. stops: ${Fmt.duration(elapsed)}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (mode.recordsGps && ride.fixCount == 0) {
                         Spacer(Modifier.height(8.dp))
                         Text("Waiting for GPS fix… stay in the open sky for a few seconds.", style = MaterialTheme.typography.bodySmall,
@@ -164,7 +186,30 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
             }
         }
 
-        if (t.usesGps) RouteCanvas(ride.route, modifier = Modifier.fillMaxWidth().aspectRatio(1.4f))
+        if (guide != null) GuidancePanel(guide, vm)
+        if (t.usesGps) {
+            var follow by remember { mutableStateOf(true) }
+            val pos = ride.position?.let { LatLon(it.lat, it.lon) } ?: ride.route.lastOrNull()?.let { LatLon(it.lat, it.lon) }
+            val planned = guide?.let { g -> listOf(MapLine(g.geometry, Color(0xFF1E88E5).copy(alpha = 0.85f), 8f)) } ?: emptyList()
+            val wpMarkers = guide?.waypoints?.mapIndexed { i, w ->
+                MapMarker(w, when (i) { 0 -> "S"; guide.waypoints.lastIndex -> "F"; else -> "$i" },
+                    when (i) { 0 -> Color(0xFF2E9E5B); guide.waypoints.lastIndex -> Color(0xFFD9534F); else -> Color(0xFF1E88E5) }, if (i == 0 || i == guide.waypoints.lastIndex) 30f else 24f)
+            } ?: emptyList()
+            Box {
+                OsmMap(Modifier.fillMaxWidth().aspectRatio(0.95f),
+                    lines = planned + recordedLines(ride.route, null, Color(0xFFFF5722)),
+                    markers = wpMarkers, position = pos, followPosition = follow,
+                    fitPoints = guide?.geometry ?: emptyList(), fitKey = guide?.route?.id,
+                    initialCenter = pos ?: guide?.geometry?.firstOrNull(), initialZoom = 16.0)
+                Text(if (follow) "📍 Following you" else "📍 Follow me",
+                    color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(50))
+                        .background(if (follow) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.6f))
+                        .clickable { follow = !follow }.padding(horizontal = 14.dp, vertical = 9.dp))
+            }
+            Text("Orange: your track · blue: planned route · switch Satellite/Street at the top right. Map pictures need internet; your track is always recorded.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
 
         // ---------------- controls ----------------
         if (ride.isCalibration) {
@@ -209,5 +254,43 @@ fun RideScreen(vm: AppViewModel, nav: NavController) {
                 Text("Discard", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Live route-guidance card: progress along the planned route, next waypoint, off-route warning. */
+@Composable
+private fun GuidancePanel(g: GuidanceStatus, vm: AppViewModel) {
+    val p = g.progress
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🧭", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.padding(4.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Following: ${g.route.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(when {
+                    p == null -> "Waiting for GPS…"
+                    p.arrived -> "Arrived — route complete! 🎉"
+                    p.nextWaypoint == g.waypoints.lastIndex -> "Finish in ${Fmt.km(p.toNextWaypointM ?: p.remainingM, 2)} km"
+                    p.nextWaypoint != null -> "Waypoint ${p.nextWaypoint} in ${Fmt.km(p.toNextWaypointM ?: 0.0, 2)} km"
+                    else -> ""
+                }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (p != null) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { p.fraction.toFloat() }, Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)))
+            Spacer(Modifier.height(4.dp))
+            Text("${Fmt.km(p.alongM, 1)} of ${Fmt.km(p.totalM, 1)} km · ${Fmt.km(p.remainingM, 1)} km to go", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (p.offRoute) {
+                Spacer(Modifier.height(8.dp))
+                Banner("⚠ Off route by ${p.crossTrackM.toInt()} m — head back to the blue line.")
+            }
+        }
+        g.message?.let { Text("🔊 $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            OutlineActionButton(if (g.voiceOn) "🔊 Voice on" else "🔇 Voice off", onClick = { vm.setGuidanceVoice(!g.voiceOn) }, Modifier.weight(1f), height = 46.dp)
+            OutlineActionButton("Stop guidance", onClick = { vm.stopGuidance() }, Modifier.weight(1f), height = 46.dp, color = MaterialTheme.colorScheme.error)
+        }
     }
 }

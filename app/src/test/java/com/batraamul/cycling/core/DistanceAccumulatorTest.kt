@@ -41,6 +41,7 @@ class DistanceAccumulatorTest {
         }
         assertTrue("drift ${acc.rawDistanceM}", acc.rawDistanceM < 10.0)
         assertEquals(0L, acc.movingMs)
+        assertTrue("parked = auto-paused", !acc.movingNow)
     }
 
     @Test

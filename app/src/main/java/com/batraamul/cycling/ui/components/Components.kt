@@ -103,7 +103,7 @@ fun ActionButton(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) { Text(icon, fontSize = 22.sp); Spacer(Modifier.width(10.dp)) }
+            if (icon != null) { Text(icon, fontSize = 22.sp, color = fg); Spacer(Modifier.width(10.dp)) }   // plain symbols like ▶ take the label colour
             Text(text, color = fg, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
     }
