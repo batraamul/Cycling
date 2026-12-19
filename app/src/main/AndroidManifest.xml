@@ -23,6 +23,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Lets the app open the system "ignore battery optimisation" dialog (OxygenOS kills background apps aggressively). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Since v1.3.0: map pictures (OpenStreetMap / Esri satellite) and road routing for planned routes.
+         Used only while a map is on screen or a route is being planned. Your activity data is never uploaded. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Route guidance: buzz at waypoints and when you leave the planned route. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="true" />
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />

@@ -94,6 +94,8 @@ class TrackingEngine(
     private val pendingPoints = mutableListOf<RoutePoint>()
     private val routePreview = ArrayList<GpsFix>()
     private var lastFix: GpsFix? = null
+    /** Wall-clock time of the last GPS fix that said "moving" (auto-pause); null while stopped. */
+    private var movingAsOfMs: Long? = null
     private var lastPointFlushMs = 0L
     private var locationActive = false
 
@@ -145,7 +147,7 @@ class TrackingEngine(
         stopStepSensorLocked()
         stopLocationLocked()
         ticker?.cancel(); ticker = null
-        ride = null; routePreview.clear(); lastFix = null
+        ride = null; routePreview.clear(); lastFix = null; movingAsOfMs = null
         running = false
         publish()
     }
@@ -207,7 +209,7 @@ class TrackingEngine(
         state = dao.state()
         ride = newRide.copy(id = id)
         accumulator = DistanceAccumulator()
-        pendingPoints.clear(); routePreview.clear(); lastFix = null
+        pendingPoints.clear(); routePreview.clear(); lastFix = null; movingAsOfMs = null
         lastPointFlushMs = now
         sessionUnsavedSteps = 0; lastSessionSaveMs = now
         if (type.countsSteps) startStepSensorLocked()
@@ -225,7 +227,7 @@ class TrackingEngine(
         flushPointsLocked(force = true)
         val now = clock.nowMs()
         val updated = r.copy(elapsedMs = r.elapsedMs + (r.activeSinceMs?.let { now - it } ?: 0), activeSinceMs = null, segment = r.segment + 1)
-        accumulator.breakSegment()
+        accumulator.breakSegment(); movingAsOfMs = null
         // Baseline cleared: steps taken while paused are never added to the session.
         commitRideAndState(updated, s.copy(ridePaused = true, counterLastRaw = null, counterBootCount = null))
         CommandResult.Ok(r.id)
@@ -249,7 +251,7 @@ class TrackingEngine(
             locationActive = true
         }
         issues -= TrackingIssue.RIDE_INTERRUPTED; issues -= TrackingIssue.GPS_DISABLED
-        accumulator.breakSegment()
+        accumulator.breakSegment(); movingAsOfMs = null
         val now = clock.nowMs()
         val updated = r.copy(activeSinceMs = now, segment = if (event == ModeEvent.RideRecovered) r.segment + 1 else r.segment)
         commitRideAndState(updated, s.copy(ridePaused = false, rideInterrupted = false, counterLastRaw = null, counterBootCount = null))
@@ -287,7 +289,7 @@ class TrackingEngine(
             dao.endRide(ride = final, deleteRideId = null, newState = newState)
         }
         state = newState
-        ride = null; routePreview.clear(); lastFix = null
+        ride = null; routePreview.clear(); lastFix = null; movingAsOfMs = null
         issues -= TrackingIssue.RIDE_INTERRUPTED
         if (next.mode == TrackingMode.WALKING) startStepSensorLocked()
         publish()
@@ -535,6 +537,7 @@ class TrackingEngine(
             routePreview += fix
             if (routePreview.size > MAX_PREVIEW_POINTS) decimate(routePreview)
         }
+        movingAsOfMs = if (accumulator.movingNow) clock.nowMs() else null
         ride = r.copy(rawDistanceM = accumulator.rawDistanceM, movingMs = accumulator.movingMs,
             topSpeedMps = accumulator.topSpeedMps, fixCount = accumulator.acceptedFixes,
             meanAccuracyM = accumulator.meanAccuracyM.takeIf { !it.isNaN() }, lastFixMs = fix.timeMs)
@@ -573,7 +576,7 @@ class TrackingEngine(
         if (res == LocationFeed.StartResult.OK) {
             locationActive = true
             val r = ride!!
-            accumulator.breakSegment()
+            accumulator.breakSegment(); movingAsOfMs = null
             ride = r.copy(segment = r.segment + 1)
             dao.saveRide(ride!!)
             if (type.countsSteps && stepSensor == null) startStepSensorLocked()
@@ -632,7 +635,8 @@ class TrackingEngine(
             ride = r?.let {
                 LiveRide(it.id, it.isCalibration, it.rawDistanceM, it.factor, it.elapsedMs, it.activeSinceMs, it.movingMs,
                     lastFix?.speedMps?.toDouble(), lastFix?.accuracyM, it.fixCount, it.meanAccuracyM, routePreview.toList(),
-                    type = it.type, steps = it.steps)
+                    type = it.type, steps = it.steps,
+                    movingAsOfMs = movingAsOfMs.takeIf { _ -> s?.modeState()?.recordsGps == true }, position = lastFix)
             },
         )
         _status.value = status

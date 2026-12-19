@@ -8,6 +8,7 @@ import com.batraamul.cycling.data.BackupCodec
 import com.batraamul.cycling.data.BackupManager
 import com.batraamul.cycling.data.DailyActivity
 import com.batraamul.cycling.data.GpsCalibrationRecord
+import com.batraamul.cycling.data.PlannedRoute
 import com.batraamul.cycling.data.Ride
 import com.batraamul.cycling.data.RideStatus
 import com.batraamul.cycling.data.RoutePoint
@@ -63,6 +64,8 @@ class BackupRestoreTest {
         oldPhone.calibration().insertStep(StepCalibrationRecord(timeMs = 1000, kind = "WALK", method = "SINGLE_STEP", inputs = "76.2 cm ×3", resultM = 0.762, confidence = "HIGH"))
         oldPhone.calibration().insertGps(GpsCalibrationRecord(timeMs = 1200, rideId = bike, rawKm = 0.970, referenceKm = 1.0, factor = 1.031,
             meanAccuracyM = 3.9, fixCount = 210, quality = "GOOD", reasons = "", deviceModel = "OnePlus 11R", appVersion = "1.1.0", confirmed = true, applied = true))
+        oldPhone.routes().insert(PlannedRoute(name = "India Gate loop", createdAtMs = 1500, updatedAtMs = 1600, profile = "bike",
+            waypoints = "_p~iF~ps|U_ulLnnqC", geometry = "_p~iF~ps|U_ulLnnqC_mqNvxq`@", distanceM = 12_345.6))
     }
 
     private suspend fun backupOf(db: AppDatabase): String = StringWriter().also { BackupManager(db, clock, env).export(it) }.toString()
@@ -99,6 +102,9 @@ class BackupRestoreTest {
         assertEquals(1.05, s.runStepM!!, 0.0)
         assertEquals(1.031, s.gpsFactor, 1e-9)        // recomputed from the restored, applied calibration
         assertTrue(mgr.hasData())
+        assertEquals(1, preview.plannedRoutes); assertEquals(1, r.routesAdded)
+        val route = newPhone.routes().all().single()
+        assertEquals("India Gate loop", route.name); assertEquals("_p~iF~ps|U_ulLnnqC_mqNvxq`@", route.geometry); assertEquals(12_345.6, route.distanceM, 0.0)
     }
 
     @Test
@@ -109,7 +115,8 @@ class BackupRestoreTest {
         mgr.restore(StringReader(json))
         val again = mgr.restore(StringReader(json))
         assertEquals(0, again.daysAdded); assertEquals(0, again.daysUpdated); assertEquals(0, again.sessionsAdded)
-        assertEquals(2, again.sessionsAlreadyPresent); assertEquals(0, again.calibrationsAdded)
+        assertEquals(2, again.sessionsAlreadyPresent); assertEquals(0, again.calibrationsAdded); assertEquals(0, again.routesAdded)
+        assertEquals(1, newPhone.routes().all().size)
         assertEquals(2, newPhone.tracking().allCompletedRides().size)
         assertEquals(8421L, newPhone.tracking().day("2026-10-26")!!.steps)   // not doubled
     }

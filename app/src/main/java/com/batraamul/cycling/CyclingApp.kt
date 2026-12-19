@@ -8,6 +8,7 @@ import com.batraamul.cycling.data.BackupManager
 import com.batraamul.cycling.tracking.AndroidEnvironment
 import com.batraamul.cycling.tracking.AndroidLocationFeed
 import com.batraamul.cycling.tracking.AndroidStepSensor
+import com.batraamul.cycling.tracking.RouteGuidance
 import com.batraamul.cycling.tracking.TrackingController
 import com.batraamul.cycling.tracking.TrackingEngine
 import com.batraamul.cycling.tracking.TrackingService
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Application = the object that lives as long as the app's process. It builds the shared
@@ -49,4 +51,11 @@ class AppContainer(app: Application) {
     val controller = TrackingController(app, engine)
     val repository = AppRepository(db, SystemClock, environment)
     val backup = BackupManager(db, SystemClock, environment)
+    val router = com.batraamul.cycling.data.OsrmRouter("${BuildConfig.APPLICATION_ID}/${BuildConfig.VERSION_NAME} (github.com/batraamul/Cycling)")
+    val guidance = RouteGuidance(app, db.routes())
+
+    init {
+        // Route guidance follows every live update of the tracker (also with the screen off).
+        engineScope.launch { engine.status.collect { guidance.onLive(it) } }
+    }
 }

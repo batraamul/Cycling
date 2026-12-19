@@ -163,3 +163,21 @@ data class GpsCalibrationRecord(
     /** Contributes to the active factor (false after "Reset to default"). */
     val applied: Boolean,
 )
+
+/**
+ * A route planned on the map (added in schema v4, app v1.3.0). Coordinates are stored as encoded
+ * polylines (precision 6, see [com.batraamul.cycling.core.PolylineCodec]): [waypoints] are the points
+ * the user tapped, [geometry] is the full line to follow (road-snapped, or straight between waypoints).
+ */
+@Entity(tableName = "planned_route")
+data class PlannedRoute(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    /** "bike", "foot" (road-snapped by OSRM) or "straight". */
+    val profile: String,
+    val waypoints: String,
+    val geometry: String,
+    val distanceM: Double,
+)

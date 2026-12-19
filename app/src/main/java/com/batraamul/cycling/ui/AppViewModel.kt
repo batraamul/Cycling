@@ -71,6 +71,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // =============================== planned routes & guidance ===============================
+
+    val guidance: StateFlow<com.batraamul.cycling.tracking.GuidanceStatus?> = container.guidance.status
+    val router: com.batraamul.cycling.data.Router = container.router
+
+    /** Start an activity and follow [routeId] during it. */
+    fun rideRoute(routeId: Long, type: com.batraamul.cycling.core.ActivityType, onStarted: (Long) -> Unit) = viewModelScope.launch {
+        when (val r = controller.startSession(type)) {
+            is CommandResult.Ok -> { container.guidance.start(routeId, r.rideId ?: 0); onStarted(r.rideId ?: 0) }
+            is CommandResult.Failed -> _messages.emit(r.message)
+        }
+    }
+
+    fun stopGuidance() = viewModelScope.launch { container.guidance.stop(); _messages.emit("Route guidance stopped. The activity continues.") }
+    fun setGuidanceVoice(on: Boolean) = container.guidance.setVoice(on)
+
+    fun saveRoute(r: com.batraamul.cycling.data.PlannedRoute, onSaved: (Long) -> Unit) = viewModelScope.launch {
+        val id = repo.saveRoute(r)
+        _messages.emit("Route “${r.name}” saved (${Fmt.km(r.distanceM, 1)} km).")
+        onSaved(id)
+    }
+
+    fun deleteRoute(id: Long) = viewModelScope.launch { repo.deleteRoute(id); _messages.emit("Route deleted.") }
+
     fun pause() = command { controller.pause() }
     fun resume() = command { controller.resume() }
     fun recover() = command { controller.recover() }

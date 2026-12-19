@@ -111,6 +111,38 @@ backup is skipped while the database is empty (a fresh install must not overwrit
 restore is a merge in one transaction (higher step count per day wins; sessions matched by start time; nothing
 deleted); a damaged or newer-format file is refused with nothing changed.
 
+## 4c. Maps, routing and guidance (v1.3.0)
+- **Maps:** osmdroid (open source, no Google Play services, no key). `ui/map/OsmMap.kt` wraps its `MapView` for
+  Compose (lifecycle onResume/onPause, touch handed to the map inside scrolling pages). Tile sources: Esri World
+  Imagery + Esri *Transportation* and *Boundaries & Places* label overlays (satellite), OpenStreetMap Mapnik
+  (street). Tiles are cached in the app's cache folder (≤ 200 MB). Lines and markers are drawn as overlays, so
+  recorded tracks show even offline.
+- **Planned routes:** table `planned_route` (schema v4, `MIGRATION_3_4` only creates the table). Waypoints and the
+  line to follow are stored as **encoded polylines** (precision 6; `core/PolylineCodec`). Included in backups as the
+  optional key `plannedRoutes` (format version stays 1: older app versions skip unknown keys).
+- **Routing:** `data/Routing.kt` → OSRM `/route` on routing.openstreetmap.de (`routed-bike` / `routed-foot`), plain
+  `HttpURLConnection` + `org.json`, 10 s/15 s timeouts, an identifying User-Agent. Any failure falls back to straight
+  lines, so planning works offline.
+- **Guidance:** `core/RouteNavigator` (pure, unit-tested) projects each GPS fix onto the route on a local flat grid,
+  searching forward from the last match first so out-and-back routes are followed in order; progress only advances
+  from fixes within 50 m. Off route = 3 consecutive fixes > 50 m; back on route < 30 m. Waypoints are snapped onto the
+  route in order. `tracking/RouteGuidance` subscribes to the engine's live status from `AppContainer` (works with the
+  screen off while the session's foreground service runs), vibrates and speaks via Android text-to-speech, and saves
+  route id / progress in SharedPreferences so guidance resumes if Android restarts the app mid-ride.
+
+## 4d. Auto-pause (v1.3.0)
+`DistanceAccumulator` already accumulated *moving* time only while the GPS Doppler speed was ≥ 0.8 m/s. It now also
+exposes `movingNow`; the engine publishes the wall-clock time of the last "moving" fix (`LiveRide.movingAsOfMs`).
+The UI and notification show `movingAt(now)` = saved moving time + at most 5 s of extrapolation since that fix, so
+the timer freezes within 5 s of stopping and resumes on the next moving fix. Manual pause, resume and GPS restarts
+clear the state. `elapsedMs` (total time) is unchanged and still stored.
+
+## 4e. Charts
+`ui/components/Charts.kt`: activity rings, goal bar chart, stacked bars, trend line with rolling average, calendar
+heat-map, donut, 24-hour timeline, split bars, streak dots and badge ladders — drawn on Compose `Canvas` with
+`TextMeasurer`, no chart library. Each animates once when its data changes (no continuous animation) and has a
+TalkBack description. Streaks, badges and comparisons are computed in `core/Achievements` (unit-tested).
+
 ## 5. Calibration design
 - **Step length:** the measured value is stored and used as-is. The height formula (0.415 × height) is used only
   until the user saves a measurement and never silently replaces it. Single-step (median of repeats), course
@@ -148,3 +180,9 @@ therefore disabled. Upgrading to AGP 9 is a planned, separate step.
 - Automatic Drive backups depend on the Drive app keeping write access to the chosen file; if it is lost, Settings
   shows "Last backup failed" and asks you to choose the file again. Not yet verified on a phone.
 - The backup file is not encrypted; it is protected by your Google account.
+- Maps need internet for new areas; there is no offline-map download. The free tile and routing servers have
+  fair-use limits and no uptime guarantee (the planner then falls back to straight lines).
+- Guidance is waypoint-based (no turn-by-turn street instructions).
+- Auto-pause relies on GPS speed; in tunnels or under heavy cover the timer may pause until GPS returns.
+- Activity rings use fixed daily goals of 30 active minutes and 5 km; "active minutes" for walking are estimated
+  at 100 steps per minute.

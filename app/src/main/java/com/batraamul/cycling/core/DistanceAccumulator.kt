@@ -41,6 +41,11 @@ class DistanceAccumulator(
     var topSpeedMps = 0.0; private set
     var acceptedFixes = 0; private set
     var rejectedFixes = 0; private set
+    /**
+     * Auto-pause: true while the latest valid fix says the user is moving. When false, [movingMs]
+     * stops growing, so stops at traffic lights or breaks are not counted as riding time.
+     */
+    var movingNow = false; private set
     private var accuracySum = 0.0
     private var accuracyCount = 0
 
@@ -66,6 +71,7 @@ class DistanceAccumulator(
     fun breakSegment() {
         anchor = null
         lastValidTimeMs = -1L
+        movingNow = false
     }
 
     fun add(fix: GpsFix): Result {
@@ -102,6 +108,7 @@ class DistanceAccumulator(
         acceptedFixes++
         accuracySum += fix.accuracyM
         accuracyCount++
+        movingNow = moving
         if (lastValidTimeMs >= 0 && moving) {
             movingMs += (fix.timeMs - lastValidTimeMs).coerceIn(0, 5_000)
         }

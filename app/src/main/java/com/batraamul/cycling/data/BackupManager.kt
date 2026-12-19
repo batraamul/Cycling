@@ -19,6 +19,7 @@ data class BackupPreview(
     val sessions: Int,
     val routePoints: Int,
     val calibrations: Int,
+    val plannedRoutes: Int = 0,
 )
 
 data class RestoreResult(
@@ -27,6 +28,7 @@ data class RestoreResult(
     val sessionsAdded: Int,
     val sessionsAlreadyPresent: Int,
     val calibrationsAdded: Int,
+    val routesAdded: Int = 0,
 )
 
 /**
@@ -37,6 +39,7 @@ data class RestoreResult(
  *  - a day present in both keeps the HIGHER step count (the same steps are never added twice);
  *  - a session is identified by its start time; one that already exists is skipped;
  *  - calibrations are added if not already present; the GPS factor is recomputed from them;
+ *  - planned routes are added unless one with the same name and creation time exists;
  *  - profile values (height, weight, goal, theme) come from the backup; a step length you measured on
  *    this phone after the backup was made is kept.
  * So restoring the same file twice changes nothing, and nothing recorded on this phone is deleted.
@@ -59,13 +62,14 @@ class BackupManager(private val db: AppDatabase, private val clock: Clock, priva
             { id -> tracking.points(id) },
             calibration.allStep(),
             calibration.allGps(),
+            db.routes().all(),
         )
     }
 
     suspend fun preview(input: Reader): BackupPreview {
         var header: BackupCodec.Header? = null
         var days = 0; var steps = 0L; var first: String? = null; var last: String? = null
-        var sessions = 0; var points = 0; var cals = 0
+        var sessions = 0; var points = 0; var cals = 0; var routes = 0
         BackupCodec.read(input, object : BackupCodec.Sink {
             override suspend fun header(h: BackupCodec.Header) { header = h }
             override suspend fun day(d: DailyActivity) {
@@ -76,14 +80,15 @@ class BackupManager(private val db: AppDatabase, private val clock: Clock, priva
             override suspend fun session(r: Ride, route: List<RoutePoint>) { sessions++; points += route.size; steps += r.steps }
             override suspend fun stepCalibration(c: StepCalibrationRecord) { cals++ }
             override suspend fun gpsCalibration(c: GpsCalibrationRecord) { cals++ }
+            override suspend fun plannedRoute(r: PlannedRoute) { routes++ }
         })
         val h = header!!
-        return BackupPreview(h.createdAtMs, h.appVersion, h.device, days, first, last, steps, sessions, points, cals)
+        return BackupPreview(h.createdAtMs, h.appVersion, h.device, days, first, last, steps, sessions, points, cals, routes)
     }
 
     /** Merges a backup into the database in ONE transaction: if anything fails, nothing is changed. */
     suspend fun restore(input: Reader): RestoreResult = db.withTransaction {
-        var daysAdded = 0; var daysUpdated = 0; var added = 0; var present = 0; var cals = 0
+        var daysAdded = 0; var daysUpdated = 0; var added = 0; var present = 0; var cals = 0; var routes = 0
         var backupSettings: SettingsEntity? = null
         BackupCodec.read(input, object : BackupCodec.Sink {
             override suspend fun settings(s: SettingsEntity) { backupSettings = s }
@@ -106,6 +111,9 @@ class BackupManager(private val db: AppDatabase, private val clock: Clock, priva
             override suspend fun gpsCalibration(c: GpsCalibrationRecord) {
                 if (calibration.countGps(c.timeMs) == 0) { calibration.insertGps(c.copy(id = 0, rideId = null)); cals++ }
             }
+            override suspend fun plannedRoute(r: PlannedRoute) {
+                if (db.routes().countSame(r.name, r.createdAtMs) == 0) { db.routes().insert(r.copy(id = 0)); routes++ }
+            }
         })
         backupSettings?.let { b ->
             val merged = mergeSettings(settingsDao.getOrDefault(), b)
@@ -113,11 +121,11 @@ class BackupManager(private val db: AppDatabase, private val clock: Clock, priva
             val factor = GpsCalibrationMath.combine(applied)?.first
             settingsDao.save(if (factor != null) merged.copy(gpsFactor = factor) else merged)
         }
-        RestoreResult(daysAdded, daysUpdated, added, present, cals)
+        RestoreResult(daysAdded, daysUpdated, added, present, cals, routes)
     }
 
     companion object {
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         /** Profile from the backup; each calibration value from whichever side measured it more recently. */
         fun mergeSettings(current: SettingsEntity, backup: SettingsEntity): SettingsEntity {

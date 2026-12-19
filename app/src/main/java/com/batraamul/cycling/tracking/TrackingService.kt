@@ -188,9 +188,16 @@ class TrackingService : LifecycleService(), EngineHooks {
                     s.mode.rideInterrupted -> b.setContentTitle("${t.label} interrupted — Walking Paused").setContentText("$detail · Open the app to resume GPS or finish")
                     s.mode.ridePaused -> b.setContentTitle("${t.label} paused — Walking Paused").setContentText(detail)
                         .addAction(0, "Resume", serviceIntent(ACTION_RESUME))
-                    else -> b.setContentTitle("${t.icon} ${t.label} Active — Walking Paused").setContentText(detail)
-                        .setUsesChronometer(true).setWhen(System.currentTimeMillis() - ride.elapsedAt(System.currentTimeMillis()))
-                        .addAction(0, "Pause", serviceIntent(ACTION_PAUSE))
+                    ride.autoPausedAt(System.currentTimeMillis()) && s.mode.recordsGps ->
+                        // Auto-pause: no running chronometer while stopped, so the notification shows frozen moving time.
+                        b.setContentTitle("⏸ ${t.label} auto-paused — not moving").setContentText("$detail · moving ${formatDuration(ride.movingMs)}")
+                            .addAction(0, "Pause", serviceIntent(ACTION_PAUSE))
+                    else -> {
+                        val now = System.currentTimeMillis()
+                        b.setContentTitle("${t.icon} ${t.label} Active — Walking Paused").setContentText(detail)
+                            .setUsesChronometer(true).setWhen(now - ride.displayTimeAt(now))
+                            .addAction(0, "Pause", serviceIntent(ACTION_PAUSE))
+                    }
                 }
             }
             s.mode.stepsPaused -> {
@@ -249,4 +256,10 @@ class TrackingService : LifecycleService(), EngineHooks {
             PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
+}
+
+private fun formatDuration(ms: Long): String {
+    val sec = ms / 1000
+    return if (sec >= 3600) String.format(Locale.US, "%d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60)
+    else String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
 }

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -150,6 +151,22 @@ abstract class TrackingDao {
     @Query("SELECT * FROM ride WHERE status = 'COMPLETED' ORDER BY startTimeMs")
     abstract suspend fun allCompletedRides(): List<Ride>
 
+    /** Sessions in a date range, oldest first (for the day timeline in Analysis). */
+    @Query("SELECT * FROM ride WHERE status = 'COMPLETED' AND day BETWEEN :from AND :to ORDER BY startTimeMs")
+    abstract fun ridesBetweenFlow(from: String, to: String): Flow<List<Ride>>
+
+    /** Personal bests: longest session of a type. */
+    @Query("SELECT * FROM ride WHERE status = 'COMPLETED' AND isCalibration = 0 AND activityType IN (:types) ORDER BY rawDistanceM * factor DESC LIMIT 1")
+    abstract fun longestFlow(types: List<String>): Flow<Ride?>
+
+    /** Personal bests: fastest average moving speed (sessions of at least 10 minutes moving and 2 km). */
+    @Query("SELECT * FROM ride WHERE status = 'COMPLETED' AND isCalibration = 0 AND activityType IN (:types) AND movingMs >= 600000 AND rawDistanceM * factor >= 2000 ORDER BY (rawDistanceM * factor) / movingMs DESC LIMIT 1")
+    abstract fun fastestFlow(types: List<String>): Flow<Ride?>
+
+    /** The busiest walking day ever. */
+    @Query("SELECT * FROM daily_activity ORDER BY steps DESC LIMIT 1")
+    abstract fun bestDayFlow(): Flow<DailyActivity?>
+
     @Query("SELECT startTimeMs FROM ride")
     abstract suspend fun allRideStartTimes(): List<Long>
 
@@ -208,4 +225,28 @@ abstract class CalibrationDao {
 
     @Query("SELECT * FROM gps_calibration ORDER BY timeMs")
     abstract suspend fun allGps(): List<GpsCalibrationRecord>
+}
+
+@Dao
+abstract class PlannedRouteDao {
+    @Query("SELECT * FROM planned_route ORDER BY updatedAtMs DESC")
+    abstract fun allFlow(): Flow<List<PlannedRoute>>
+
+    @Query("SELECT * FROM planned_route ORDER BY createdAtMs")
+    abstract suspend fun all(): List<PlannedRoute>
+
+    @Query("SELECT * FROM planned_route WHERE id = :id")
+    abstract suspend fun get(id: Long): PlannedRoute?
+
+    @Insert
+    abstract suspend fun insert(r: PlannedRoute): Long
+
+    @Update
+    abstract suspend fun update(r: PlannedRoute)
+
+    @Query("DELETE FROM planned_route WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("SELECT COUNT(*) FROM planned_route WHERE name = :name AND createdAtMs = :createdAtMs")
+    abstract suspend fun countSame(name: String, createdAtMs: Long): Int
 }

@@ -17,7 +17,8 @@ import java.io.Writer
  *   "stepCalibrations": [ … ], "gpsCalibrations": [ … ],
  *   "dailyActivity": [ { "day": "2026-10-28", "steps": 8421, "walkDistanceM": 5936.8 }, … ],
  *   "sessions": [ { "activityType": "CYCLING", "startTimeMs": …, …,
- *                   "route": [ [timeMs, lat, lon, accuracyM, speedMps|null, segment], … ] }, … ]
+ *                   "route": [ [timeMs, lat, lon, accuracyM, speedMps|null, segment], … ] }, … ],
+ *   "plannedRoutes": [ { "name": …, "profile": "bike", "waypoints": "<polyline6>", "geometry": "<polyline6>", … } ]   (v1.3.0+)
  * }
  * ```
  *
@@ -44,6 +45,7 @@ object BackupCodec {
         suspend fun session(r: Ride, route: List<RoutePoint>) {}
         suspend fun stepCalibration(c: StepCalibrationRecord) {}
         suspend fun gpsCalibration(c: GpsCalibrationRecord) {}
+        suspend fun plannedRoute(r: PlannedRoute) {}
     }
 
     class FormatException(message: String) : Exception(message)
@@ -59,6 +61,7 @@ object BackupCodec {
         routeOf: suspend (rideId: Long) -> List<RoutePoint>,
         stepCalibrations: List<StepCalibrationRecord>,
         gpsCalibrations: List<GpsCalibrationRecord>,
+        plannedRoutes: List<PlannedRoute> = emptyList(),
     ) {
         val w = JsonWriter(out)
         w.setIndent(" ")
@@ -114,6 +117,17 @@ object BackupCodec {
             w.beginObject()
             w.name("day").value(d.day); w.name("steps").value(d.steps); w.name("walkDistanceM").value(d.walkDistanceM)
             w.name("updatedAtMs").value(d.updatedAtMs)
+            w.endObject()
+        }
+        w.endArray()
+
+        // Added in app v1.3.0. Older versions skip this unknown key, so the format version stays 1.
+        w.name("plannedRoutes").beginArray()
+        plannedRoutes.forEach { p ->
+            w.beginObject()
+            w.name("name").value(p.name); w.name("createdAtMs").value(p.createdAtMs); w.name("updatedAtMs").value(p.updatedAtMs)
+            w.name("profile").value(p.profile); w.name("waypoints").value(p.waypoints); w.name("geometry").value(p.geometry)
+            w.name("distanceM").value(p.distanceM)
             w.endObject()
         }
         w.endArray()
@@ -180,6 +194,7 @@ object BackupCodec {
                     "gpsCalibrations" -> { ensureHeader(); r.beginArray(); while (r.hasNext()) sink.gpsCalibration(gpsCalFrom(r.readFlat())); r.endArray() }
                     "dailyActivity" -> { ensureHeader(); r.beginArray(); while (r.hasNext()) sink.day(dayFrom(r.readFlat())); r.endArray() }
                     "sessions" -> { ensureHeader(); r.beginArray(); while (r.hasNext()) readSession(r, sink); r.endArray() }
+                    "plannedRoutes" -> { ensureHeader(); r.beginArray(); while (r.hasNext()) sink.plannedRoute(routeFrom(r.readFlat())); r.endArray() }
                     else -> r.skipValue()
                 }
             }
@@ -255,6 +270,14 @@ object BackupCodec {
         factor = m.dbl("factor") ?: 1.0, meanAccuracyM = m.dbl("meanAccuracyM"), fixCount = m.long("fixCount")?.toInt() ?: 0,
         quality = m.str("quality") ?: "REJECTED", reasons = m.str("reasons") ?: "", deviceModel = m.str("deviceModel") ?: "",
         appVersion = m.str("appVersion") ?: "", confirmed = m.bool("confirmed") ?: false, applied = m.bool("applied") ?: false,
+    )
+
+    private fun routeFrom(m: Map<String, Any?>) = PlannedRoute(
+        name = m.str("name") ?: "Route", createdAtMs = m.long("createdAtMs") ?: 0, updatedAtMs = m.long("updatedAtMs") ?: 0,
+        profile = m.str("profile") ?: "straight",
+        waypoints = m.str("waypoints") ?: throw FormatException("A planned route in the backup has no waypoints."),
+        geometry = m.str("geometry") ?: throw FormatException("A planned route in the backup has no line."),
+        distanceM = m.dbl("distanceM") ?: 0.0,
     )
 
     /** Reads a flat JSON object (no nested objects needed) into a map. Nested values are skipped. */
